@@ -26,10 +26,12 @@ function parseBookingInfo(text) {
   const roomType =
     roomField.includes("包棟") || raw.includes("包棟")
       ? "包棟"
-      : (roomField.match(/20[123]|30[12]/)?.[0] ||
-         raw.match(/20[123]|30[12]/)?.[0] ||
-         roomField ||
-         "");
+      : (
+          roomField.match(/20[123]|30[12]/)?.[0] ||
+          raw.match(/20[123]|30[12]/)?.[0] ||
+          roomField ||
+          ""
+        );
 
   return {
     checkIn: normalizeDate(dateField || raw) || "",
@@ -44,7 +46,7 @@ function parseBookingInfo(text) {
   };
 }
 
-function missingFields(info) {
+function getMissingFields(info) {
   const missing = [];
 
   if (!info.checkIn) missing.push("入住日期");
@@ -56,7 +58,7 @@ function missingFields(info) {
   return missing;
 }
 
-function missingReply(missing) {
+function buildMissingReply(missing) {
   return `🌾 渼寶收到您的訂房資料囉！
 目前還缺以下資料：
 
@@ -71,14 +73,30 @@ ${missing.map(item => `・${item}`).join("\n")}
 訂房姓名：`;
 }
 
+function parseAppsScriptResponse(rawText) {
+  const text = String(rawText || "").trim();
+
+  try {
+    return JSON.parse(text);
+  } catch {}
+
+  try {
+    const jsonText = text.replace(/^[^(]*\(/, "").replace(/\);\s*$/, "");
+    return JSON.parse(jsonText);
+  } catch {}
+
+  return {};
+}
+
 export async function createBookingRequest(userText) {
   const info = parseBookingInfo(userText);
-  const missing = missingFields(info);
+  const missing = getMissingFields(info);
 
   if (missing.length > 0) {
-    return missingReply(missing);
+    return buildMissingReply(missing);
   }
 
+  // 建單前再查一次房況，避免滿房仍被建單。
   const availability = await getAvailabilityResult(info.checkIn);
   if (availability && !availability.bookable) {
     return `${availability.message}
@@ -115,13 +133,7 @@ export async function createBookingRequest(userText) {
 
     const res = await fetch(url);
     const rawText = await res.text();
-
-    let result = {};
-    try {
-      result = JSON.parse(rawText.replace(/^[^(]*\(/, "").replace(/\);\s*$/, ""));
-    } catch (error) {
-      logError("建立訂單回傳不是 JSON", rawText);
-    }
+    const result = parseAppsScriptResponse(rawText);
 
     if (result.success) {
       logStep("建立訂單成功", { orderId: result.orderId });
